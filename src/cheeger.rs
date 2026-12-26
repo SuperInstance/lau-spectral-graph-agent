@@ -111,14 +111,8 @@ mod tests {
         let (lower, upper) = c.cheeger_from_eigenvalue(lambda1);
 
         // Cheeger inequality: λ₁/2 ≤ h ≤ √(2λ₁)
-        assert!(
-            h >= lower - 0.01,
-            "h ({h}) should be >= λ₁/2 ({lower})"
-        );
-        assert!(
-            h <= upper + 0.01,
-            "h ({h}) should be <= √(2λ₁) ({upper})"
-        );
+        assert!(h >= lower - 0.01, "h ({h}) should be >= λ₁/2 ({lower})");
+        assert!(h <= upper + 0.01, "h ({h}) should be <= √(2λ₁) ({upper})");
     }
 
     #[test]

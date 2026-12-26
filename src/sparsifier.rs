@@ -31,7 +31,11 @@ impl GraphSparsifier {
         let mut resistance = 0.0;
         for k in 0..n {
             if eigenvalues[k].abs() > 1e-10 {
-                let dot: f64 = eigenvectors[k].iter().zip(diff.iter()).map(|(a, b)| a * b).sum();
+                let dot: f64 = eigenvectors[k]
+                    .iter()
+                    .zip(diff.iter())
+                    .map(|(a, b)| a * b)
+                    .sum();
                 resistance += dot * dot / eigenvalues[k];
             }
         }
@@ -120,9 +124,7 @@ impl GraphSparsifier {
         // Ensure connectivity — add back edges if needed
         for i in 0..n {
             for &(j, w) in &graph.edges[i] {
-                if j > i && !result.has_edge(i, j)
-                    && !self.is_connected_in(&result, i, j)
-                {
+                if j > i && !result.has_edge(i, j) && !self.is_connected_in(&result, i, j) {
                     result.add_edge(i, j, w);
                 }
             }

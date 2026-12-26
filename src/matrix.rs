@@ -128,7 +128,10 @@ impl DenseMatrix {
 
     /// Compute eigenvalues using QR iteration with shifts
     pub fn eigenvalues(&self) -> Vec<f64> {
-        assert_eq!(self.rows, self.cols, "Matrix must be square for eigenvalues");
+        assert_eq!(
+            self.rows, self.cols,
+            "Matrix must be square for eigenvalues"
+        );
         let n = self.rows;
         if n == 0 {
             return vec![];
@@ -259,7 +262,9 @@ impl DenseMatrix {
 
             // Wilkinson shift
             let d = (diag[m - 1] - diag[m - 2]) / 2.0;
-            let shift = diag[m - 1] - off_diag[m - 2].powi(2) / (d + d.signum() * (d * d + off_diag[m - 2].powi(2)).sqrt());
+            let shift = diag[m - 1]
+                - off_diag[m - 2].powi(2)
+                    / (d + d.signum() * (d * d + off_diag[m - 2].powi(2)).sqrt());
 
             // Implicit QR step (chase the bulge)
             let mut x = diag[0] - shift;

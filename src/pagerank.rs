@@ -19,12 +19,7 @@ impl PageRank {
     }
 
     /// Personalized PageRank
-    pub fn personalized(
-        &self,
-        graph: &Graph,
-        personalization: &[f64],
-        damping: f64,
-    ) -> Vec<f64> {
+    pub fn personalized(&self, graph: &Graph, personalization: &[f64], damping: f64) -> Vec<f64> {
         let n = graph.n;
         if n == 0 {
             return vec![];

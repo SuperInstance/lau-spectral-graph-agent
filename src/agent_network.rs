@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use crate::graph::Graph;
 use crate::spectrum::Spectrum;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentNetwork {
@@ -77,8 +77,10 @@ impl AgentNetwork {
         // Nodes near the Fiedler value that changes sign
         let mut boundary = vec![];
         for i in 0..self.graph.n {
-            if (fv[i] - median).abs() < 0.3 * (fv.iter().cloned().fold(f64::MAX, f64::min).abs()
-                + fv.iter().cloned().fold(f64::MIN, f64::max).abs())
+            if (fv[i] - median).abs()
+                < 0.3
+                    * (fv.iter().cloned().fold(f64::MAX, f64::min).abs()
+                        + fv.iter().cloned().fold(f64::MIN, f64::max).abs())
             {
                 boundary.push(i);
             }
@@ -152,7 +154,10 @@ mod tests {
     fn test_algebraic_connectivity() {
         let net = make_test_network();
         let ac = net.algebraic_connectivity();
-        assert!(ac > 0.0, "connected graph should have positive algebraic connectivity");
+        assert!(
+            ac > 0.0,
+            "connected graph should have positive algebraic connectivity"
+        );
     }
 
     #[test]

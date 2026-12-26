@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use crate::graph::Graph;
 use crate::matrix::DenseMatrix;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Spectrum {
@@ -12,18 +12,27 @@ impl Spectrum {
     pub fn from_graph_laplacian(graph: &Graph) -> Self {
         let l = graph.laplacian();
         let (eigenvalues, eigenvectors) = l.eigendecomposition();
-        Self { eigenvalues, eigenvectors }
+        Self {
+            eigenvalues,
+            eigenvectors,
+        }
     }
 
     pub fn from_graph_normalized_laplacian(graph: &Graph) -> Self {
         let l = graph.normalized_laplacian();
         let (eigenvalues, eigenvectors) = l.eigendecomposition();
-        Self { eigenvalues, eigenvectors }
+        Self {
+            eigenvalues,
+            eigenvectors,
+        }
     }
 
     pub fn from_matrix(matrix: &DenseMatrix) -> Self {
         let (eigenvalues, eigenvectors) = matrix.eigendecomposition();
-        Self { eigenvalues, eigenvectors }
+        Self {
+            eigenvalues,
+            eigenvectors,
+        }
     }
 
     /// Second smallest eigenvalue (= algebraic connectivity)
@@ -41,7 +50,10 @@ impl Spectrum {
 
     /// Number of connected components = multiplicity of eigenvalue 0
     pub fn number_of_components(&self) -> usize {
-        self.eigenvalues.iter().filter(|&&e| e.abs() < 1e-10).count()
+        self.eigenvalues
+            .iter()
+            .filter(|&&e| e.abs() < 1e-10)
+            .count()
     }
 
     /// Fiedler vector: eigenvector of λ₁ (second smallest eigenvalue)

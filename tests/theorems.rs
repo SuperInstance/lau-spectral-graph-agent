@@ -86,7 +86,11 @@ fn test_theorem3_complete_k4() {
     // K_4: eigenvalues are 0, 4, 4, 4
     assert!(s.eigenvalues[0].abs() < 0.1, "λ₀ = {}", s.eigenvalues[0]);
     for k in 1..4 {
-        assert!((s.eigenvalues[k] - 4.0).abs() < 0.1, "λ_{k} = {}", s.eigenvalues[k]);
+        assert!(
+            (s.eigenvalues[k] - 4.0).abs() < 0.1,
+            "λ_{k} = {}",
+            s.eigenvalues[k]
+        );
     }
 }
 
@@ -107,7 +111,11 @@ fn test_theorem3_complete_k5() {
     // K_5: eigenvalues are 0, 5, 5, 5, 5
     assert!(s.eigenvalues[0].abs() < 0.1);
     for k in 1..5 {
-        assert!((s.eigenvalues[k] - 5.0).abs() < 0.2, "λ_{k} = {}", s.eigenvalues[k]);
+        assert!(
+            (s.eigenvalues[k] - 5.0).abs() < 0.2,
+            "λ_{k} = {}",
+            s.eigenvalues[k]
+        );
     }
 }
 
@@ -117,11 +125,15 @@ fn test_theorem4_path_p4() {
     let g = Graph::path(4);
     let s = Spectrum::from_graph_laplacian(&g);
     // Eigenvalues: 2(1-cos(πk/4)), k=0,1,2,3
-    let expected: Vec<f64> = (0..4).map(|k| 2.0 * (1.0 - (std::f64::consts::PI * k as f64 / 4.0).cos())).collect();
+    let expected: Vec<f64> = (0..4)
+        .map(|k| 2.0 * (1.0 - (std::f64::consts::PI * k as f64 / 4.0).cos()))
+        .collect();
     for i in 0..4 {
         assert!(
             (s.eigenvalues[i] - expected[i]).abs() < 0.05,
-            "λ[{i}] = {}, expected {}", s.eigenvalues[i], expected[i]
+            "λ[{i}] = {}, expected {}",
+            s.eigenvalues[i],
+            expected[i]
         );
     }
 }
@@ -130,11 +142,15 @@ fn test_theorem4_path_p4() {
 fn test_theorem4_path_p5() {
     let g = Graph::path(5);
     let s = Spectrum::from_graph_laplacian(&g);
-    let expected: Vec<f64> = (0..5).map(|k| 2.0 * (1.0 - (std::f64::consts::PI * k as f64 / 5.0).cos())).collect();
+    let expected: Vec<f64> = (0..5)
+        .map(|k| 2.0 * (1.0 - (std::f64::consts::PI * k as f64 / 5.0).cos()))
+        .collect();
     for i in 0..5 {
         assert!(
             (s.eigenvalues[i] - expected[i]).abs() < 0.05,
-            "λ[{i}] = {}, expected {}", s.eigenvalues[i], expected[i]
+            "λ[{i}] = {}, expected {}",
+            s.eigenvalues[i],
+            expected[i]
         );
     }
 }
@@ -153,7 +169,9 @@ fn test_theorem5_cycle_c4() {
     for i in 0..4 {
         assert!(
             (s.eigenvalues[i] - exp_sorted[i]).abs() < 0.05,
-            "λ[{i}] = {}, expected {}", s.eigenvalues[i], exp_sorted[i]
+            "λ[{i}] = {}, expected {}",
+            s.eigenvalues[i],
+            exp_sorted[i]
         );
     }
 }
@@ -170,7 +188,9 @@ fn test_theorem5_cycle_c6() {
     for i in 0..6 {
         assert!(
             (s.eigenvalues[i] - exp_sorted[i]).abs() < 0.05,
-            "λ[{i}] = {}, expected {}", s.eigenvalues[i], exp_sorted[i]
+            "λ[{i}] = {}, expected {}",
+            s.eigenvalues[i],
+            exp_sorted[i]
         );
     }
 }
@@ -238,7 +258,10 @@ fn test_theorem8_heat_trace_path() {
     let h = wave.heat_kernel(&g, t);
     let trace = h.trace();
     let expected: f64 = spectrum.eigenvalues.iter().map(|&l| (-t * l).exp()).sum();
-    assert!((trace - expected).abs() < 0.1, "trace={trace}, expected={expected}");
+    assert!(
+        (trace - expected).abs() < 0.1,
+        "trace={trace}, expected={expected}"
+    );
 }
 
 #[test]
@@ -341,7 +364,10 @@ fn test_theorem11_monotone_edge_addition() {
     let s2 = Spectrum::from_graph_laplacian(&g);
     let ac2 = s2.spectral_gap();
 
-    assert!(ac2 >= ac1 - 0.01, "ac after ({ac2}) should be >= ac before ({ac1})");
+    assert!(
+        ac2 >= ac1 - 0.01,
+        "ac after ({ac2}) should be >= ac before ({ac1})"
+    );
 }
 
 #[test]
@@ -354,7 +380,10 @@ fn test_theorem11_monotone_adding_to_star() {
     let s2 = Spectrum::from_graph_laplacian(&g);
     let ac2 = s2.spectral_gap();
 
-    assert!(ac2 >= ac1 - 0.01, "ac after ({ac2}) should be >= ac before ({ac1})");
+    assert!(
+        ac2 >= ac1 - 0.01,
+        "ac after ({ac2}) should be >= ac before ({ac1})"
+    );
 }
 
 // ============ Theorem 12: Fiedler vector sign pattern gives optimal 2-way cut ============
@@ -405,7 +434,10 @@ fn test_normalized_laplacian_eigenvalues_bounded() {
     let l_norm = g.normalized_laplacian();
     let (eigenvalues, _) = l_norm.eigendecomposition();
     for &e in &eigenvalues {
-        assert!(e >= -0.01 && e <= 2.01, "normalized eigenvalue {e} out of [0,2]");
+        assert!(
+            e >= -0.01 && e <= 2.01,
+            "normalized eigenvalue {e} out of [0,2]"
+        );
     }
 }
 
@@ -451,7 +483,10 @@ fn test_agent_network_bottleneck_weak_link() {
     let net = AgentNetwork::new(agents, g);
     let (i, j, _) = net.bottleneck();
     // The bottleneck should be at the weak link (1,2)
-    assert!((i == 1 && j == 2) || (i == 2 && j == 1), "bottleneck at ({i},{j})");
+    assert!(
+        (i == 1 && j == 2) || (i == 2 && j == 1),
+        "bottleneck at ({i},{j})"
+    );
 }
 
 #[test]

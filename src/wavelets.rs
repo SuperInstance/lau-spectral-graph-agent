@@ -27,7 +27,8 @@ impl GraphWave {
             let lambda = spectrum.eigenvalues[k];
             let g_lambda = (-scale * lambda).exp(); // heat kernel as scaling function
             for j in 0..n {
-                result[j] += g_lambda * spectrum.eigenvectors[k][node] * spectrum.eigenvectors[k][j];
+                result[j] +=
+                    g_lambda * spectrum.eigenvectors[k][node] * spectrum.eigenvectors[k][j];
             }
         }
         result
@@ -90,7 +91,10 @@ mod tests {
         let trace = h.trace();
 
         let expected: f64 = spectrum.eigenvalues.iter().map(|&l| (-t * l).exp()).sum();
-        assert!((trace - expected).abs() < 0.1, "trace = {trace}, expected = {expected}");
+        assert!(
+            (trace - expected).abs() < 0.1,
+            "trace = {trace}, expected = {expected}"
+        );
     }
 
     #[test]
@@ -107,7 +111,10 @@ mod tests {
         let wave = GraphWave::new();
         let w = wave.wavelet(&g, 2, 1.0);
         // At small scale, wavelet should be concentrated at node 2
-        assert!(w[2] > w[0] || w[2] > w[4], "wavelet should be larger near source");
+        assert!(
+            w[2] > w[0] || w[2] > w[4],
+            "wavelet should be larger near source"
+        );
     }
 
     #[test]

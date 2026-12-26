@@ -28,7 +28,10 @@ fn main() {
         let norm_lap = g.normalized_laplacian();
         let rw_lap = g.random_walk_laplacian();
 
-        println!("C4 adjacency diagonal sum: {:.0}", (0..4).map(|i| adj.get(i, i)).sum::<f64>());
+        println!(
+            "C4 adjacency diagonal sum: {:.0}",
+            (0..4).map(|i| adj.get(i, i)).sum::<f64>()
+        );
         println!("Laplacian trace: {:.0}", lap.trace());
         println!("Normalized L trace: {:.4}", norm_lap.trace());
         println!("Random-walk L trace: {:.4}", rw_lap.trace());
@@ -79,8 +82,16 @@ fn main() {
         let spec_k = Spectrum::from_graph_normalized_laplacian(&complete);
         let spec_p = Spectrum::from_graph_normalized_laplacian(&path);
 
-        println!("K6: energy = {:.4}, entropy = {:.4}", spec_k.energy(), spec_k.entropy());
-        println!("P6: energy = {:.4}, entropy = {:.4}", spec_p.energy(), spec_p.entropy());
+        println!(
+            "K6: energy = {:.4}, entropy = {:.4}",
+            spec_k.energy(),
+            spec_k.entropy()
+        );
+        println!(
+            "P6: energy = {:.4}, entropy = {:.4}",
+            spec_p.energy(),
+            spec_p.entropy()
+        );
         println!("Complete graphs have more spectral energy (more connectivity)");
         println!();
     }
@@ -93,7 +104,13 @@ fn main() {
         let h_cycle = cheeger.cheeger_constant(&cycle);
         let spec = Spectrum::from_graph_laplacian(&cycle);
         let (h_lo, h_hi) = cheeger.cheeger_from_eigenvalue(spec.spectral_gap());
-        println!("C8: h = {:.4}, λ₂ = {:.4}, bounds: [{:.4}, {:.4}]", h_cycle, spec.spectral_gap(), h_lo, h_hi);
+        println!(
+            "C8: h = {:.4}, λ₂ = {:.4}, bounds: [{:.4}, {:.4}]",
+            h_cycle,
+            spec.spectral_gap(),
+            h_lo,
+            h_hi
+        );
 
         let path = Graph::path(8);
         let h_path = cheeger.cheeger_constant(&path);
@@ -112,11 +129,17 @@ fn main() {
         // Create a graph with natural 2-community structure
         let mut g = Graph::new(8);
         // Community 1: 0-3
-        g.add_edge(0, 1, 1.0); g.add_edge(1, 2, 1.0); g.add_edge(2, 3, 1.0);
-        g.add_edge(0, 2, 1.0); g.add_edge(1, 3, 1.0);
+        g.add_edge(0, 1, 1.0);
+        g.add_edge(1, 2, 1.0);
+        g.add_edge(2, 3, 1.0);
+        g.add_edge(0, 2, 1.0);
+        g.add_edge(1, 3, 1.0);
         // Community 2: 4-7
-        g.add_edge(4, 5, 1.0); g.add_edge(5, 6, 1.0); g.add_edge(6, 7, 1.0);
-        g.add_edge(4, 6, 1.0); g.add_edge(5, 7, 1.0);
+        g.add_edge(4, 5, 1.0);
+        g.add_edge(5, 6, 1.0);
+        g.add_edge(6, 7, 1.0);
+        g.add_edge(4, 6, 1.0);
+        g.add_edge(5, 7, 1.0);
         // Bridge
         g.add_edge(3, 4, 1.0);
 
@@ -136,8 +159,10 @@ fn main() {
     println!("=== Lesson 8: Agent Networks & PageRank ===\n");
     {
         let mut g = Graph::new(5);
-        g.add_edge(0, 1, 1.0); g.add_edge(1, 2, 1.0);
-        g.add_edge(2, 3, 1.0); g.add_edge(3, 4, 1.0);
+        g.add_edge(0, 1, 1.0);
+        g.add_edge(1, 2, 1.0);
+        g.add_edge(2, 3, 1.0);
+        g.add_edge(3, 4, 1.0);
         g.add_edge(0, 3, 1.0);
 
         let agents = AgentNetwork::new(
@@ -146,17 +171,25 @@ fn main() {
         );
 
         println!("Agent network:");
-        println!("  Algebraic connectivity: {:.4}", agents.algebraic_connectivity());
+        println!(
+            "  Algebraic connectivity: {:.4}",
+            agents.algebraic_connectivity()
+        );
         println!("  Robustness: {:.4}", agents.robustness());
         let (bn_i, bn_j, bn_w) = agents.bottleneck();
-        println!("  Bottleneck: agents {}-{} (weight {:.1})", bn_i, bn_j, bn_w);
+        println!(
+            "  Bottleneck: agents {}-{} (weight {:.1})",
+            bn_i, bn_j, bn_w
+        );
         println!("  Bottleneck agents: {:?}", agents.bottleneck_agents());
         println!("  Broadcast order: {:?}", agents.optimal_broadcast_order());
 
         // PageRank on a different graph
         let mut prg = Graph::new(4);
-        prg.add_edge(0, 1, 1.0); prg.add_edge(1, 2, 1.0);
-        prg.add_edge(2, 0, 1.0); prg.add_edge(2, 3, 1.0);
+        prg.add_edge(0, 1, 1.0);
+        prg.add_edge(1, 2, 1.0);
+        prg.add_edge(2, 0, 1.0);
+        prg.add_edge(2, 3, 1.0);
 
         let pr = PageRank::new();
         let ranks = pr.compute(&prg, 0.85, 100);
