@@ -1,3 +1,4 @@
+#![allow(clippy::needless_range_loop, clippy::manual_range_contains)]
 // Integration tests: theorem verification
 use lau_spectral_graph_agent::*;
 
