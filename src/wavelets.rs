@@ -19,8 +19,11 @@ impl GraphWave {
 
     /// Spectral wavelet at a specific node and scale
     pub fn wavelet(&self, graph: &Graph, node: usize, scale: f64) -> Vec<f64> {
+        if node >= graph.n {
+            return Vec::new();
+        }
         let spectrum = Spectrum::from_graph_laplacian(graph);
-        let n = graph.n;
+        let n = spectrum.eigenvalues.len();
         let mut result = vec![0.0; n];
 
         for k in 0..n {
@@ -37,7 +40,7 @@ impl GraphWave {
     /// Multi-scale embedding: per-node features at multiple scales
     pub fn multi_scale_embedding(&self, graph: &Graph, scales: &[f64]) -> Vec<Vec<f64>> {
         let spectrum = Spectrum::from_graph_laplacian(graph);
-        let n = graph.n;
+        let n = spectrum.eigenvalues.len();
 
         // Precompute scaling functions for each eigenvalue at each scale
         let scaled_eigenvecs: Vec<Vec<Vec<f64>>> = scales
@@ -69,6 +72,9 @@ impl GraphWave {
 
     /// Characteristic function from heat kernel trace
     pub fn characteristic_function(&self, graph: &Graph, t: f64) -> Vec<f64> {
+        if graph.n > crate::graph::MAX_DENSE || !graph.is_valid() {
+            return Vec::new();
+        }
         let h = self.heat_kernel(graph, t);
         // CF = tr(H_t * e^{-itA}) approximation — simplified as diagonal of heat kernel
         (0..graph.n).map(|i| h.data[i][i]).collect()

@@ -2,7 +2,7 @@
 
 > The eigenvalues of a graph's Laplacian encode everything about its structure. The Fiedler vector is the graph's spine — spectral analysis reads the skeleton beneath the noise.
 
-[![tests](https://img.shields.io/badge/tests-91-green)]()
+[![tests](https://img.shields.io/badge/tests-see%20CI-green)]()
 [![license](https://img.shields.io/badge/license-MIT-blue)]()
 
 ## What This Does
@@ -11,7 +11,7 @@ This crate implements **spectral graph theory** — the study of graphs through 
 
 It provides:
 
-- **4 Laplacian variants** (combinatorial, normalized, random-walk, signless) for capturing different structural properties
+- **3 Laplacian variants** (combinatorial, normalized, random-walk) for capturing different structural properties
 - **Spectral partitioning** via k-means on eigenvector embeddings (Shi–Malik / Ng–Jordan–Weiss style)
 - **Cheeger constant** computation with exact enumeration (small graphs) and Fiedler sweep (large graphs)
 - **Heat kernel wavelets** for multi-scale graph analysis
@@ -34,7 +34,7 @@ A graph's **Laplacian matrix** `L = D - A` has eigenvalues `0 = λ₀ ≤ λ₁ 
 | `λₙ₋₁` | Maximum "bottlenecking" behavior |
 | `λₙ₋₁ / λ₁` | Spectral condition number — governs mixing time |
 
-The **Cheeger inequality** `λ₁/2 ≤ h(G) ≤ √(2λ₁)` connects the spectral gap to combinatorial cuts, and this crate verifies it on every graph.
+The **Cheeger inequality** connects the spectral gap to combinatorial cuts. For the combinatorial Laplacian used by `spectral_gap()` and the edge expansion `h(G)` computed here it reads `λ₁/2 ≤ h(G) ≤ √(2 d_max λ₁)`; the form `λ/2 ≤ φ ≤ √(2λ)` is for the normalized Laplacian and conductance `φ`.
 
 ## Install
 
@@ -75,12 +75,15 @@ println!("h(G) = {:.4}, bounds: [{:.4}, {:.4}]", h, lower, upper);
 let net = AgentNetwork::new(
     vec!["a".into(), "b".into(), "c".into(), "d".into(), "e".into(), "f".into()],
     g,
-);
+)
+.unwrap();
 println!("Bottleneck: {:?}", net.bottleneck());
 println!("Broadcast order: {:?}", net.optimal_broadcast_order());
 ```
 
 ## API Reference
+
+Vertices are limited to 100 000 and dense calculations to 2000; calculations are in `f64` with fixed tolerances. `add_edge` refuses (returns `false`) self-loops and weights that are not finite and positive, and adds the weight of a repeated edge. Unknown results are NaN, `None` or empty.
 
 ### Graph
 
@@ -133,9 +136,9 @@ The Cheeger constant `h(G) = min_S |∂S|/min(|S|, |V\S|)`.
 
 | Method | Description |
 |--------|-------------|
-| `cheeger_constant(graph)` | Exact (n ≤ 20) or Fiedler sweep (n > 20) |
-| `cheeger_from_eigenvalue(λ)` | Bounds: `(λ/2, √(2λ))` |
-| `conductance(graph, set)` | `|∂S|/vol(S)` |
+| `cheeger_constant(graph)` | Exact (n ≤ 20) or Fiedler sweep (n > 20, an upper bound only) |
+| `cheeger_from_eigenvalue(λ)` | `(λ/2, √(2λ))`: bounds on conductance, for a normalized-Laplacian `λ` |
+| `conductance(graph, set)` | `|∂S|/min(vol(S), vol(V\S))` |
 
 ### GraphWave
 
@@ -178,8 +181,8 @@ Spectral sparsification via effective resistance sampling.
 | Method | Description |
 |--------|-------------|
 | `effective_resistance(graph, i, j)` | `R_ij = (eᵢ - eⱼ)ᵀ L⁺ (eᵢ - eⱼ)` |
-| `spanner(graph, stretch)` | Greedy spanner construction |
-| `spectral_sparsify(graph, ε)` | Spielman–Srivastava style sparsification |
+| `spanner(graph, stretch)` | Greedy `stretch`-spanner, weights read as lengths |
+| `spectral_sparsify(graph, ε)` | Sampling by effective resistance, weights kept in expectation |
 
 ### DenseMatrix
 
@@ -197,8 +200,8 @@ General-purpose dense matrix with linear algebra operations.
 
 ### Eigendecomposition Pipeline
 
-```
-Graph → Laplacian (4 variants) → DenseMatrix → QR iteration → eigenvalues + eigenvectors
+```text
+Graph → Laplacian → DenseMatrix → Jacobi rotations → eigenvalues + eigenvectors
          ↓
     Spectrum → spectral gap, Fiedler vector, entropy, energy
          ↓
@@ -210,7 +213,7 @@ Graph → Laplacian (4 variants) → DenseMatrix → QR iteration → eigenvalue
 ### Partitioning Algorithm (Shi–Malik / Ng–Jordan–Weiss)
 
 1. Compute the normalized Laplacian `L_sym = D^{-1/2} L D^{-1/2}`
-2. Extract the `k` smallest eigenvectors (skip the constant first one)
+2. Extract the `k` smallest eigenvectors
 3. Embed each node into `ℝᵏ` using eigenvector coordinates
 4. Run k-means clustering on the embeddings
 5. Evaluate quality via Newman–Girvan modularity
@@ -220,7 +223,8 @@ Graph → Laplacian (4 variants) → DenseMatrix → QR iteration → eigenvalue
 1. Compute effective resistance `R_ij` for each edge using the Laplacian pseudoinverse
 2. Sample edges with probability proportional to `w_ij · R_ij`
 3. Rescale sampled edges to preserve spectral properties
-4. Add back edges to ensure connectivity
+
+The guarantee is probabilistic: a sample can disconnect the graph.
 
 ## The Math
 
@@ -230,11 +234,11 @@ Graph → Laplacian (4 variants) → DenseMatrix → QR iteration → eigenvalue
 |---------|-----------|-------------------|
 | **Algebraic connectivity** | `λ₁ > 0 ⟺ G is connected` | ✅ Complete vs disconnected graphs |
 | **Fiedler cut** | The Fiedler vector's sign pattern gives an approximate min-cut | ✅ Two-clique separation |
-| **Cheeger inequality** | `λ₁/2 ≤ h(G) ≤ √(2λ₁)` | ✅ Verified on path, complete, barbell |
+| **Cheeger inequality** | `λ₁/2 ≤ h(G) ≤ √(2 d_max λ₁)` | Tested on small graphs |
 | **PageRank convergence** | Power iteration converges; ranks sum to 1 | ✅ Sum-to-one, center > leaves in star |
 | **Effective resistance** | `R_ij` satisfies triangle inequality, symmetry, non-negativity | ✅ All three properties |
-| **Spanner connectivity** | Greedy spanner preserves connectivity | ✅ Connected after sparsification |
-| **Spectral sparsification** | Sparse graph maintains connectivity | ✅ Connected after sampling |
+| **Spanner connectivity** | Greedy spanner keeps distances within the stretch | Checked by shortest paths |
+| **Spectral sparsification** | Edge weights kept in expectation | Checked by repeated sampling |
 | **Heat kernel** | `tr(H_t) = Σ e^{-tλᵢ}` | ✅ Trace matches eigenvalue sum |
 | **Euler's formula** | Complete graph K₃: eigenvalues are `0, 3, 3` | ✅ Energy = 6 |
 | **Modularity bounds** | Single community has Q ≈ 0; separated components have Q > 0 | ✅ Both cases |
@@ -245,13 +249,13 @@ Graph → Laplacian (4 variants) → DenseMatrix → QR iteration → eigenvalue
 |---------|---------|------------|
 | Combinatorial | `L = D - A` | PSD, row sums = 0 |
 | Normalized | `L_sym = D^{-1/2} L D^{-1/2}` | Symmetric, eigenvalues in [0, 2] |
-| Random walk | `L_rw = D^{-1} L` | Left-stochastic transition matrix |
+| Random walk | `L_rw = D^{-1} L` | Zero row sums; `I - L_rw` is the transition matrix |
 
 ### Effective Resistance
 
 For a graph with Laplacian `L`, the effective resistance between nodes `i` and `j` is:
 
-```
+```text
 R_ij = (eᵢ - eⱼ)ᵀ L⁺ (eᵢ - eⱼ)
 ```
 
@@ -259,7 +263,7 @@ where `L⁺` is the Moore–Penrose pseudoinverse. This is a **distance metric**
 
 ## Testing
 
-**91 tests** across 9 modules covering:
+Tests (`cargo test`) cover:
 
 - **Graph**: Laplacian construction, named graphs, serde, degree
 - **Matrix**: Eigendecomposition, symmetry, PSD, arithmetic

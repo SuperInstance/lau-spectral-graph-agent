@@ -168,7 +168,8 @@ fn main() {
         let agents = AgentNetwork::new(
             vec!["A".into(), "B".into(), "C".into(), "D".into(), "E".into()],
             g,
-        );
+        )
+        .unwrap();
 
         println!("Agent network:");
         println!(
@@ -176,7 +177,7 @@ fn main() {
             agents.algebraic_connectivity()
         );
         println!("  Robustness: {:.4}", agents.robustness());
-        let (bn_i, bn_j, bn_w) = agents.bottleneck();
+        let (bn_i, bn_j, bn_w) = agents.bottleneck().unwrap();
         println!(
             "  Bottleneck: agents {}-{} (weight {:.1})",
             bn_i, bn_j, bn_w

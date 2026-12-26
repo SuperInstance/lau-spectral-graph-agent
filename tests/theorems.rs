@@ -480,8 +480,8 @@ fn test_agent_network_bottleneck_weak_link() {
     g.add_edge(1, 2, 0.1); // weak link
     g.add_edge(2, 3, 1.0);
     let agents = vec!["a".into(), "b".into(), "c".into(), "d".into()];
-    let net = AgentNetwork::new(agents, g);
-    let (i, j, _) = net.bottleneck();
+    let net = AgentNetwork::new(agents, g).unwrap();
+    let (i, j, _) = net.bottleneck().unwrap();
     // The bottleneck should be at the weak link (1,2)
     assert!(
         (i == 1 && j == 2) || (i == 2 && j == 1),

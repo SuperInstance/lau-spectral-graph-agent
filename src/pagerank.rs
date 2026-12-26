@@ -29,6 +29,12 @@ impl PageRank {
 
     /// TrustRank: personalized PageRank with trusted seed nodes
     pub fn trust_rank(&self, graph: &Graph, trusted: &[usize], damping: f64) -> Vec<f64> {
+        if trusted.iter().any(|&t| t >= graph.n) {
+            return Vec::new();
+        }
+        let mut trusted = trusted.to_vec();
+        trusted.sort_unstable();
+        trusted.dedup();
         let n = graph.n;
         if n == 0 {
             return vec![];
@@ -37,7 +43,7 @@ impl PageRank {
         if trusted.is_empty() {
             return vec![1.0 / n as f64; n];
         }
-        for &node in trusted {
+        for &node in &trusted {
             personalization[node] = 1.0 / trusted.len() as f64;
         }
         self.power_iteration(graph, damping, 100, &personalization)
@@ -50,6 +56,16 @@ impl PageRank {
         iterations: usize,
         personalization: &[f64],
     ) -> Vec<f64> {
+        // nothing is returned for input that has no PageRank
+        let valid = graph.is_valid()
+            && (0.0..=1.0).contains(&damping)
+            && personalization.len() == graph.n
+            && personalization.iter().all(|p| p.is_finite() && *p >= 0.0)
+            && personalization.iter().sum::<f64>() > 0.0;
+        if !valid {
+            return Vec::new();
+        }
+        let iterations = iterations.min(10_000);
         let n = graph.n;
         let mut ranks = vec![1.0 / n as f64; n];
 

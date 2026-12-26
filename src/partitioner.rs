@@ -1,6 +1,5 @@
 use crate::graph::Graph;
 use crate::spectrum::Spectrum;
-use rand::Rng;
 
 #[derive(Debug, Clone)]
 pub struct SpectralPartitioner;
@@ -12,6 +11,9 @@ impl SpectralPartitioner {
 
     /// K-way spectral partitioning
     pub fn partition(&self, graph: &Graph, k: usize) -> Vec<Vec<usize>> {
+        if graph.n > crate::graph::MAX_DENSE || !graph.is_valid() {
+            return Vec::new();
+        }
         let n = graph.n;
         if k >= n {
             return (0..n).map(|i| vec![i]).collect();
@@ -38,31 +40,34 @@ impl SpectralPartitioner {
         self.k_means(&embeddings, k, 100)
     }
 
-    /// Eigengap heuristic for optimal k
+    /// The eigengap heuristic on the combinatorial Laplacian: the `k` in
+    /// `1..=max_k` with the largest `λ[k] - λ[k-1]` (eigenvalues from 0).
+    /// Returns 1 if the spectrum is not known.
     pub fn optimal_k(&self, graph: &Graph, max_k: usize) -> usize {
-        let l = graph.laplacian();
-        let spectrum = Spectrum::from_matrix(&l);
-
-        let max_check = max_k.min(spectrum.eigenvalues.len() - 1);
-        if max_check < 2 {
-            return 1;
-        }
-
-        let mut best_k = 1;
-        let mut best_gap = 0.0_f64;
-
-        for k in 1..max_check {
-            let gap = spectrum.eigenvalues[k + 1] - spectrum.eigenvalues[k];
-            if gap > best_gap {
-                best_gap = gap;
-                best_k = k;
+        let values = Spectrum::from_matrix(&graph.laplacian()).eigenvalues;
+        let mut best = (1, 0.0);
+        for k in 1..values.len().min(max_k.saturating_add(1)) {
+            let gap = values[k] - values[k - 1];
+            if gap > best.1 + 1e-9 {
+                best = (k, gap);
             }
         }
-        best_k
+        best.0
     }
 
     /// Newman-Girvan modularity
     pub fn modularity(&self, graph: &Graph, partition: &[Vec<usize>]) -> f64 {
+        // each vertex in exactly one community
+        let mut seen = vec![false; graph.n.min(graph.edges.len())];
+        let exact = graph.is_valid()
+            && partition
+                .iter()
+                .flatten()
+                .all(|&v| v < seen.len() && !std::mem::replace(&mut seen[v], true))
+            && seen.iter().all(|&s| s);
+        if !exact {
+            return f64::NAN;
+        }
         let m2 = graph.total_volume(); // 2m
         if m2 < 1e-15 {
             return 0.0;
@@ -103,18 +108,18 @@ impl SpectralPartitioner {
     fn k_means(&self, data: &[Vec<f64>], k: usize, max_iter: usize) -> Vec<Vec<usize>> {
         let n = data.len();
         let dim = data[0].len();
-        let mut rng = rand::rng();
-
-        // Initialize centroids randomly from data points
-        let mut centroids: Vec<Vec<f64>> = Vec::new();
-        let mut used = std::collections::HashSet::new();
-        while centroids.len() < k {
-            let idx = rng.random_range(0..n);
-            if used.insert(idx) {
-                centroids.push(data[idx].clone());
-            }
-            if used.len() >= n {
-                break;
+        // start from the first point, then repeatedly the farthest one
+        let mut centroids: Vec<Vec<f64>> = vec![data[0].clone()];
+        let distance =
+            |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f64>();
+        let mut nearest: Vec<f64> = data.iter().map(|x| distance(x, &data[0])).collect();
+        while centroids.len() < k.min(n) {
+            let far = (0..n)
+                .max_by(|&a, &b| nearest[a].total_cmp(&nearest[b]))
+                .unwrap_or(0);
+            centroids.push(data[far].clone());
+            for i in 0..n {
+                nearest[i] = nearest[i].min(distance(&data[i], &data[far]));
             }
         }
 
@@ -215,7 +220,7 @@ mod tests {
 
         let p = SpectralPartitioner::new();
         let k = p.optimal_k(&g, 4);
-        assert!(k >= 1 && k <= 4);
+        assert!((1..=4).contains(&k));
     }
 
     #[test]
