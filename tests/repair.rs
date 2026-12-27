@@ -95,3 +95,18 @@ fn bad_edges_and_nodes_do_not_panic() {
     assert_eq!(g.laplacian().data[0], vec![2.0, -2.0, 0.0]);
     assert_eq!(g.laplacian().data[1], vec![-2.0, 2.0, 0.0]);
 }
+
+#[test]
+fn effective_resistance_holds_for_very_unequal_weights_and_large_graphs() {
+    // conductances in series: the resistances add
+    let mut g = lau_spectral_graph_agent::Graph::new(3);
+    g.add_edge(0, 1, 1e6);
+    g.add_edge(1, 2, 1e-6);
+    let s = lau_spectral_graph_agent::GraphSparsifier::new();
+    let r = s.effective_resistance(&g, 0, 2);
+    assert!((r / 1_000_000.000_001 - 1.0).abs() < 1e-12, "{r}");
+    // too large for the dense method: not known, never 0
+    let long = lau_spectral_graph_agent::Graph::path(3000);
+    let r = s.effective_resistance(&long, 0, 2999);
+    assert!(r.is_nan(), "{r}");
+}

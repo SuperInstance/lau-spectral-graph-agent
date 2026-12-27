@@ -11,7 +11,8 @@ impl GraphSparsifier {
     }
 
     /// Effective resistance with the weights read as conductances. Infinite
-    /// between components; NaN for a vertex that does not exist.
+    /// between components; NaN for a vertex that does not exist, or a graph
+    /// of more than `MAX_DENSE` vertices.
     pub fn effective_resistance(&self, graph: &Graph, i: usize, j: usize) -> f64 {
         if !graph.is_valid() || i >= graph.n || j >= graph.n {
             return f64::NAN;
@@ -22,7 +23,10 @@ impl GraphSparsifier {
         if !self.is_connected_in(graph, i, j) {
             return f64::INFINITY;
         }
-        resistance(&graph.laplacian().eigendecomposition(), i, j)
+        if graph.n > MAX_DENSE {
+            return f64::NAN;
+        }
+        series_parallel(graph, i, j)
     }
 
     /// Greedy spanner (Althöfer et al.) with the weights read as lengths: the
@@ -65,12 +69,14 @@ impl GraphSparsifier {
             return Some(graph.clone());
         }
         let decomposition = graph.laplacian().eigendecomposition();
+        // one zero eigenvalue per component
+        let zeros = components(graph);
         let mut edges = Vec::new(); // (i, j, weight, weight * resistance)
         let mut total = 0.0;
         for i in 0..n {
             for &(j, w) in &graph.edges[i] {
                 if j > i {
-                    let score = (w * resistance(&decomposition, i, j)).max(0.0);
+                    let score = (w * resistance(&decomposition, zeros, i, j)).max(0.0);
                     total += score;
                     edges.push((i, j, w, total));
                 }
@@ -126,13 +132,61 @@ impl GraphSparsifier {
     }
 }
 
-fn resistance(decomposition: &(Vec<f64>, Vec<Vec<f64>>), i: usize, j: usize) -> f64 {
+/// Removes every other vertex by the star-mesh rule, which only adds positive
+/// numbers, so weights of very different sizes lose no accuracy.
+fn series_parallel(graph: &Graph, i: usize, j: usize) -> f64 {
+    let n = graph.n;
+    let mut w = vec![vec![0.0; n]; n];
+    for (a, list) in graph.edges.iter().enumerate() {
+        for &(b, weight) in list {
+            w[a][b] = weight;
+        }
+    }
+    for k in (0..n).filter(|&k| k != i && k != j) {
+        let star: Vec<(usize, f64)> = (0..n)
+            .filter(|&a| w[k][a] > 0.0)
+            .map(|a| (a, w[k][a]))
+            .collect();
+        let total: f64 = star.iter().map(|e| e.1).sum();
+        for &(a, x) in &star {
+            for &(b, y) in &star {
+                if a != b {
+                    w[a][b] += x * (y / total);
+                }
+            }
+            w[a][k] = 0.0;
+        }
+    }
+    1.0 / w[i][j]
+}
+
+fn components(graph: &Graph) -> usize {
+    let mut seen = vec![false; graph.n];
+    let mut found = 0;
+    for start in 0..graph.n {
+        if std::mem::replace(&mut seen[start], true) {
+            continue;
+        }
+        found += 1;
+        let mut stack = vec![start];
+        while let Some(v) = stack.pop() {
+            for &(u, _) in &graph.edges[v] {
+                if !std::mem::replace(&mut seen[u], true) {
+                    stack.push(u);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// `zeros` eigenvalues, the smallest, belong to the null space.
+fn resistance(decomposition: &(Vec<f64>, Vec<Vec<f64>>), zeros: usize, i: usize, j: usize) -> f64 {
     let (values, vectors) = decomposition;
-    let largest = values.iter().fold(0.0f64, |s, v| s.max(v.abs()));
     values
         .iter()
         .zip(vectors)
-        .filter(|(value, _)| value.is_nan() || value.abs() > 1e-10 * largest)
+        .skip(zeros)
         .map(|(value, v)| (v[i] - v[j]).powi(2) / value)
         .sum()
 }
