@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use crate::graph::Graph;
 use crate::matrix::DenseMatrix;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Spectrum {
@@ -12,40 +12,50 @@ impl Spectrum {
     pub fn from_graph_laplacian(graph: &Graph) -> Self {
         let l = graph.laplacian();
         let (eigenvalues, eigenvectors) = l.eigendecomposition();
-        Self { eigenvalues, eigenvectors }
+        Self {
+            eigenvalues,
+            eigenvectors,
+        }
     }
 
     pub fn from_graph_normalized_laplacian(graph: &Graph) -> Self {
         let l = graph.normalized_laplacian();
         let (eigenvalues, eigenvectors) = l.eigendecomposition();
-        Self { eigenvalues, eigenvectors }
+        Self {
+            eigenvalues,
+            eigenvectors,
+        }
     }
 
     pub fn from_matrix(matrix: &DenseMatrix) -> Self {
         let (eigenvalues, eigenvectors) = matrix.eigendecomposition();
-        Self { eigenvalues, eigenvectors }
-    }
-
-    /// Second smallest eigenvalue (= algebraic connectivity)
-    pub fn spectral_gap(&self) -> f64 {
-        if self.eigenvalues.len() < 2 {
-            return 0.0;
+        Self {
+            eigenvalues,
+            eigenvectors,
         }
-        self.eigenvalues[1]
     }
 
-    /// Graph is connected iff λ₁ > 0
+    /// The second smallest eigenvalue; NaN if there are fewer than two.
+    pub fn spectral_gap(&self) -> f64 {
+        self.eigenvalues.get(1).copied().unwrap_or(f64::NAN)
+    }
+
+    /// Exactly one zero eigenvalue (within a tolerance). False if unknown.
     pub fn is_connected(&self) -> bool {
-        self.spectral_gap() > 1e-10
+        self.number_of_components() == 1
     }
 
-    /// Number of connected components = multiplicity of eigenvalue 0
+    /// Eigenvalues that are zero within 1e-9 of the largest.
     pub fn number_of_components(&self) -> usize {
-        self.eigenvalues.iter().filter(|&&e| e.abs() < 1e-10).count()
+        let tol = 1e-9 * self.spectral_radius().max(1.0);
+        self.eigenvalues.iter().filter(|e| e.abs() <= tol).count()
     }
 
     /// Fiedler vector: eigenvector of λ₁ (second smallest eigenvalue)
     pub fn fiedler_vector(&self) -> &[f64] {
+        if self.eigenvectors.len() < 2 {
+            return &[];
+        }
         if self.eigenvalues.len() < 2 {
             return &[];
         }

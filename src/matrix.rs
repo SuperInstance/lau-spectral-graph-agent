@@ -1,3 +1,4 @@
+use crate::graph::MAX_DENSE;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,6 +10,11 @@ pub struct DenseMatrix {
 
 impl DenseMatrix {
     pub fn zeros(rows: usize, cols: usize) -> Self {
+        // too large to hold: the empty matrix
+        let (rows, cols) = match rows.checked_mul(cols) {
+            Some(size) if size <= 16_000_000 => (rows, cols),
+            _ => (0, 0),
+        };
         Self {
             rows,
             cols,
@@ -17,6 +23,7 @@ impl DenseMatrix {
     }
 
     pub fn identity(n: usize) -> Self {
+        let n = if n > 4000 { 0 } else { n };
         let mut m = Self::zeros(n, n);
         for i in 0..n {
             m.data[i][i] = 1.0;
@@ -30,15 +37,48 @@ impl DenseMatrix {
         Self { rows, cols, data }
     }
 
+    /// Entry (i, j); NaN outside the matrix.
     pub fn get(&self, i: usize, j: usize) -> f64 {
-        self.data[i][j]
+        self.data
+            .get(i)
+            .and_then(|r| r.get(j))
+            .copied()
+            .unwrap_or(f64::NAN)
     }
 
-    pub fn set(&mut self, i: usize, j: usize, v: f64) {
-        self.data[i][j] = v;
+    /// Set entry (i, j). Returns false, changing nothing, outside the matrix.
+    pub fn set(&mut self, i: usize, j: usize, v: f64) -> bool {
+        match self.data.get_mut(i).and_then(|r| r.get_mut(j)) {
+            Some(x) => {
+                *x = v;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The data has the stated shape.
+    pub fn well_formed(&self) -> bool {
+        self.data.len() == self.rows && self.data.iter().all(|r| r.len() == self.cols)
+    }
+
+    fn square_and_finite(&self) -> bool {
+        self.rows == self.cols
+            && self.rows <= MAX_DENSE
+            && self.well_formed()
+            && self.data.iter().flatten().all(|v| v.is_finite())
+    }
+
+    fn unknown(rows: usize, cols: usize) -> Self {
+        let mut m = Self::zeros(rows, cols);
+        m.data.iter_mut().flatten().for_each(|v| *v = f64::NAN);
+        m
     }
 
     pub fn is_symmetric(&self) -> bool {
+        if !self.well_formed() {
+            return false;
+        }
         if self.rows != self.cols {
             return false;
         }
@@ -63,6 +103,9 @@ impl DenseMatrix {
     }
 
     pub fn transpose(&self) -> Self {
+        if !self.well_formed() {
+            return Self::unknown(self.cols, self.rows);
+        }
         let mut result = Self::zeros(self.cols, self.rows);
         for i in 0..self.rows {
             for j in 0..self.cols {
@@ -73,6 +116,12 @@ impl DenseMatrix {
     }
 
     pub fn add(&self, other: &Self) -> Self {
+        if (self.rows, self.cols) != (other.rows, other.cols)
+            || !self.well_formed()
+            || !other.well_formed()
+        {
+            return Self::unknown(self.rows, self.cols);
+        }
         let mut result = Self::zeros(self.rows, self.cols);
         for i in 0..self.rows {
             for j in 0..self.cols {
@@ -83,6 +132,12 @@ impl DenseMatrix {
     }
 
     pub fn sub(&self, other: &Self) -> Self {
+        if (self.rows, self.cols) != (other.rows, other.cols)
+            || !self.well_formed()
+            || !other.well_formed()
+        {
+            return Self::unknown(self.rows, self.cols);
+        }
         let mut result = Self::zeros(self.rows, self.cols);
         for i in 0..self.rows {
             for j in 0..self.cols {
@@ -93,6 +148,9 @@ impl DenseMatrix {
     }
 
     pub fn scale(&self, s: f64) -> Self {
+        if !self.well_formed() {
+            return Self::unknown(self.rows, self.cols);
+        }
         let mut result = Self::zeros(self.rows, self.cols);
         for i in 0..self.rows {
             for j in 0..self.cols {
@@ -103,6 +161,9 @@ impl DenseMatrix {
     }
 
     pub fn mul(&self, other: &Self) -> Self {
+        if self.cols != other.rows || !self.well_formed() || !other.well_formed() {
+            return Self::unknown(self.rows, other.cols);
+        }
         let mut result = Self::zeros(self.rows, other.cols);
         for i in 0..self.rows {
             for j in 0..other.cols {
@@ -117,6 +178,9 @@ impl DenseMatrix {
     }
 
     pub fn mul_vec(&self, v: &[f64]) -> Vec<f64> {
+        if v.len() != self.cols || !self.well_formed() {
+            return vec![f64::NAN; self.rows.min(self.data.len())];
+        }
         let mut result = vec![0.0; self.rows];
         for i in 0..self.rows {
             for j in 0..self.cols {
@@ -126,177 +190,20 @@ impl DenseMatrix {
         result
     }
 
-    /// Compute eigenvalues using QR iteration with shifts
+    /// Eigenvalues in ascending order. All NaN if the matrix is not square and
+    /// finite, or if it is not symmetric and the unshifted QR iteration does not
+    /// reach real eigenvalues.
     pub fn eigenvalues(&self) -> Vec<f64> {
-        assert_eq!(self.rows, self.cols, "Matrix must be square for eigenvalues");
-        let n = self.rows;
-        if n == 0 {
-            return vec![];
+        if !self.square_and_finite() {
+            return vec![f64::NAN; self.rows.min(self.data.len())];
         }
-        if n == 1 {
-            return vec![self.data[0][0]];
-        }
-
-        // Symmetrize if nearly symmetric (use symmetric algorithm for real eigenvalues)
-        let symmetric = self.is_symmetric();
-        if symmetric {
-            self.symmetric_eigenvalues()
+        if self.is_symmetric() {
+            self.eigendecomposition().0
+        } else if self.rows > 200 {
+            vec![f64::NAN; self.rows]
         } else {
-            // For non-symmetric, still use QR iteration (may miss complex eigenvalues)
             self.qr_eigenvalues()
         }
-    }
-
-    fn symmetric_eigenvalues(&self) -> Vec<f64> {
-        let n = self.rows;
-        // Tridiagonalize via Householder, then QR iteration
-        let (diag, off_diag) = self.householder_tridiag();
-        Self::tridiag_qr_eigenvalues(diag, off_diag, n)
-    }
-
-    fn householder_tridiag(&self) -> (Vec<f64>, Vec<f64>) {
-        let n = self.rows;
-        let mut a = self.data.clone();
-        let mut diag = vec![0.0; n];
-        let mut off_diag = vec![0.0; n];
-
-        let mut v = vec![vec![0.0; n]; n];
-
-        for k in 0..n.saturating_sub(2) {
-            // Extract column below diagonal
-            let mut x = vec![0.0; n - k - 1];
-            for i in 0..n - k - 1 {
-                x[i] = a[k + 1 + i][k];
-            }
-
-            let norm_x = x.iter().map(|v| v * v).sum::<f64>().sqrt();
-            if norm_x < 1e-15 {
-                continue;
-            }
-
-            let alpha = if x[0] >= 0.0 { -norm_x } else { norm_x };
-            let mut u = x.clone();
-            u[0] -= alpha;
-            let norm_u = u.iter().map(|v| v * v).sum::<f64>().sqrt();
-            if norm_u < 1e-15 {
-                continue;
-            }
-            for item in &mut u {
-                *item /= norm_u;
-            }
-
-            // P = I - 2*u*u^T
-            // A = P * A * P
-            // Apply from left: pA = A - 2*u*(u^T*A)
-            let size = n - k - 1;
-            // Compute u^T * A (submatrix)
-            let mut ut_a = vec![0.0; n];
-            for j in 0..n {
-                let mut s = 0.0;
-                for i in 0..size {
-                    s += u[i] * a[k + 1 + i][j];
-                }
-                ut_a[j] = s;
-            }
-
-            for i in 0..size {
-                for j in 0..n {
-                    a[k + 1 + i][j] -= 2.0 * u[i] * ut_a[j];
-                }
-            }
-
-            // Apply from right: A * p = A - 2*(A*u)*u^T
-            let mut a_u = vec![0.0; n];
-            for i in 0..n {
-                let mut s = 0.0;
-                for j in 0..size {
-                    s += a[i][k + 1 + j] * u[j];
-                }
-                a_u[i] = s;
-            }
-
-            for i in 0..n {
-                for j in 0..size {
-                    a[i][k + 1 + j] -= 2.0 * a_u[i] * u[j];
-                }
-            }
-
-            // Store for eigenvector accumulation (simplified — we skip eigenvectors here)
-            for i in 0..size {
-                v[k][k + 1 + i] = u[i];
-            }
-        }
-
-        // Extract tridiagonal
-        for i in 0..n {
-            diag[i] = a[i][i];
-            if i + 1 < n {
-                off_diag[i] = a[i][i + 1];
-            }
-        }
-
-        (diag, off_diag)
-    }
-
-    fn tridiag_qr_eigenvalues(mut diag: Vec<f64>, mut off_diag: Vec<f64>, n: usize) -> Vec<f64> {
-        // Implicit QR with Wilkinson shift
-        let max_iter = 100 * n;
-        let mut m = n;
-        let tol = 1e-12;
-
-        for _ in 0..max_iter {
-            if m <= 1 {
-                break;
-            }
-
-            // Check for convergence of off-diagonal elements
-            while m > 1 && off_diag[m - 2].abs() <= tol * (diag[m - 1].abs() + diag[m - 2].abs()) {
-                m -= 1;
-            }
-            if m <= 1 {
-                break;
-            }
-
-            // Wilkinson shift
-            let d = (diag[m - 1] - diag[m - 2]) / 2.0;
-            let shift = diag[m - 1] - off_diag[m - 2].powi(2) / (d + d.signum() * (d * d + off_diag[m - 2].powi(2)).sqrt());
-
-            // Implicit QR step (chase the bulge)
-            let mut x = diag[0] - shift;
-            let mut z = off_diag[0];
-
-            for k in 0..m - 1 {
-                let r = (x * x + z * z).sqrt();
-                if r < 1e-30 {
-                    break;
-                }
-                let c = x / r;
-                let s = -z / r;
-
-                // Apply Givens rotation
-                let w = if k > 0 { off_diag[k - 1] } else { 0.0 };
-                let d1 = diag[k];
-                let e = off_diag[k];
-                let d2 = diag[k + 1];
-
-                if k > 0 {
-                    off_diag[k - 1] = c * w - s * z;
-                }
-
-                diag[k] = c * c * d1 - 2.0 * c * s * e + s * s * d2;
-                diag[k + 1] = s * s * d1 + 2.0 * c * s * e + c * c * d2;
-                off_diag[k] = c * s * (d1 - d2) + (c * c - s * s) * e;
-
-                if k + 2 < m {
-                    z = -s * off_diag[k + 1];
-                    off_diag[k + 1] = c * off_diag[k + 1];
-                    x = off_diag[k];
-                }
-            }
-        }
-
-        diag.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        diag
     }
 
     fn qr_eigenvalues(&self) -> Vec<f64> {
@@ -330,8 +237,12 @@ impl DenseMatrix {
             }
         }
 
+        let size = a.iter().flatten().fold(1.0f64, |s, v| s.max(v.abs()));
+        if (0..n).any(|i| (0..i).any(|j| a[i][j].abs() > 1e-8 * size)) {
+            return vec![f64::NAN; n];
+        }
         let mut eigenvals: Vec<f64> = (0..n).map(|i| a[i][i]).collect();
-        eigenvals.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        eigenvals.sort_by(|a, b| a.total_cmp(b));
         eigenvals
     }
 
@@ -381,92 +292,70 @@ impl DenseMatrix {
         (q, r)
     }
 
-    /// Full eigendecomposition for symmetric matrices
+    /// Eigenvalues (ascending) and unit eigenvectors of a symmetric matrix, by
+    /// cyclic Jacobi rotations. All NaN for anything else.
     pub fn eigendecomposition(&self) -> (Vec<f64>, Vec<Vec<f64>>) {
-        assert_eq!(self.rows, self.cols);
-        let n = self.rows;
-        if n == 0 {
-            return (vec![], vec![]);
+        let n = self.rows.min(self.data.len());
+        let unknown = || (vec![f64::NAN; n], vec![vec![f64::NAN; n]; n]);
+        if !self.square_and_finite() || !self.is_symmetric() {
+            return unknown();
         }
-        if n == 1 {
-            return (vec![self.data[0][0]], vec![vec![1.0]]);
-        }
-
-        // Use Jacobi iteration for symmetric matrices (more numerically stable for eigenvectors)
         let mut a = self.data.clone();
         let mut v = Self::identity(n).data;
-
-        let max_iter = 100 * n * n;
-        for _ in 0..max_iter {
-            // Find largest off-diagonal element
-            let mut max_val = 0.0;
-            let mut p = 0;
-            let mut q = 1;
-            for i in 0..n {
-                for j in (i + 1)..n {
-                    if a[i][j].abs() > max_val {
-                        max_val = a[i][j].abs();
-                        p = i;
-                        q = j;
+        let size: f64 = a.iter().flatten().map(|x| x * x).sum::<f64>().sqrt();
+        let off = |a: &[Vec<f64>]| {
+            let upper = (0..n).flat_map(|i| (i + 1..n).map(move |j| (i, j)));
+            upper.map(|(i, j)| a[i][j] * a[i][j]).sum::<f64>().sqrt()
+        };
+        for _sweep in 0..60 {
+            if off(&a) <= 1e-14 * size {
+                break;
+            }
+            for p in 0..n {
+                for q in p + 1..n {
+                    if a[p][q] == 0.0 {
+                        continue;
+                    }
+                    let tau = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+                    let t = tau.signum() / (tau.abs() + tau.hypot(1.0));
+                    let c = 1.0 / t.hypot(1.0);
+                    let s = t * c;
+                    for row in a.iter_mut().chain(v.iter_mut()) {
+                        let (x, y) = (row[p], row[q]);
+                        row[p] = c * x - s * y;
+                        row[q] = s * x + c * y;
+                    }
+                    for r in 0..n {
+                        let (x, y) = (a[p][r], a[q][r]);
+                        a[p][r] = c * x - s * y;
+                        a[q][r] = s * x + c * y;
                     }
                 }
             }
-            if max_val < 1e-12 {
-                break;
-            }
-
-            // Compute rotation angle
-            let theta = if (a[p][p] - a[q][q]).abs() < 1e-15 {
-                std::f64::consts::FRAC_PI_4
-            } else {
-                0.5 * (2.0 * a[p][q] / (a[p][p] - a[q][q])).atan()
-            };
-            let c = theta.cos();
-            let s = theta.sin();
-
-            // Apply rotation
-            let app = c * c * a[p][p] + 2.0 * s * c * a[p][q] + s * s * a[q][q];
-            let aqq = s * s * a[p][p] - 2.0 * s * c * a[p][q] + c * c * a[q][q];
-            a[p][p] = app;
-            a[q][q] = aqq;
-            a[p][q] = 0.0;
-            a[q][p] = 0.0;
-
-            for r in 0..n {
-                if r != p && r != q {
-                    let arp = c * a[r][p] + s * a[r][q];
-                    let arq = -s * a[r][p] + c * a[r][q];
-                    a[r][p] = arp;
-                    a[p][r] = arp;
-                    a[r][q] = arq;
-                    a[q][r] = arq;
-                }
-            }
-
-            // Update eigenvectors
-            for r in 0..n {
-                let vrp = c * v[r][p] + s * v[r][q];
-                let vrq = -s * v[r][p] + c * v[r][q];
-                v[r][p] = vrp;
-                v[r][q] = vrq;
-            }
         }
-
-        let mut eigenvals: Vec<(f64, usize)> = (0..n).map(|i| (a[i][i], i)).collect();
-        eigenvals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-
-        let eigenvalues: Vec<f64> = eigenvals.iter().map(|(v, _)| *v).collect();
-        let eigenvectors: Vec<Vec<f64>> = eigenvals
+        if off(&a).is_nan() || off(&a) > 1e-8 * size {
+            return unknown();
+        }
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&i, &j| a[i][i].total_cmp(&a[j][j]));
+        let values = order.iter().map(|&i| a[i][i]).collect();
+        let vectors = order
             .iter()
-            .map(|(_, idx)| (0..n).map(|r| v[r][*idx]).collect())
+            .map(|&k| (0..n).map(|r| v[r][k]).collect())
             .collect();
-
-        (eigenvalues, eigenvectors)
+        (values, vectors)
     }
 
     /// Compute inverse (for small matrices)
     pub fn inverse(&self) -> Option<Self> {
-        assert_eq!(self.rows, self.cols);
+        if !self.square_and_finite() {
+            return None;
+        }
+        let largest = self
+            .data
+            .iter()
+            .flatten()
+            .fold(0.0f64, |s, v| s.max(v.abs()));
         let n = self.rows;
         // Gauss-Jordan elimination
         let mut aug = vec![vec![0.0; 2 * n]; n];
@@ -487,7 +376,7 @@ impl DenseMatrix {
                     max_row = row;
                 }
             }
-            if max_val < 1e-15 {
+            if max_val <= 1e-13 * largest {
                 return None; // Singular
             }
 
@@ -522,12 +411,18 @@ impl DenseMatrix {
 
     /// Solve Ax = b
     pub fn solve(&self, b: &[f64]) -> Option<Vec<f64>> {
+        if b.len() != self.rows {
+            return None;
+        }
         let inv = self.inverse()?;
         Some(inv.mul_vec(b))
     }
 
     /// Matrix exponentiation via eigendecomposition (symmetric only)
     pub fn exp_symmetric(&self) -> Self {
+        if !self.square_and_finite() || !self.is_symmetric() {
+            return Self::unknown(self.rows, self.cols);
+        }
         let (eigenvalues, eigenvectors) = self.eigendecomposition();
         let n = self.rows;
 
@@ -545,8 +440,12 @@ impl DenseMatrix {
         result
     }
 
+    /// Sum of the diagonal; NaN unless square.
     pub fn trace(&self) -> f64 {
-        (0..self.rows.min(self.cols)).map(|i| self.data[i][i]).sum()
+        if self.rows != self.cols || !self.well_formed() {
+            return f64::NAN;
+        }
+        (0..self.rows).map(|i| self.data[i][i]).sum()
     }
 }
 

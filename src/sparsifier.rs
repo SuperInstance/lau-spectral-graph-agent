@@ -1,6 +1,6 @@
 use rand::Rng;
 
-use crate::graph::Graph;
+use crate::graph::{Graph, MAX_DENSE};
 
 #[derive(Debug, Clone)]
 pub struct GraphSparsifier;
@@ -10,125 +10,103 @@ impl GraphSparsifier {
         Self
     }
 
-    /// Effective resistance: R_ij = (e_i - e_j)^T L^+ (e_i - e_j)
+    /// Effective resistance with the weights read as conductances. Infinite
+    /// between components; NaN for a vertex that does not exist, or a graph
+    /// of more than `MAX_DENSE` vertices.
     pub fn effective_resistance(&self, graph: &Graph, i: usize, j: usize) -> f64 {
+        if !graph.is_valid() || i >= graph.n || j >= graph.n {
+            return f64::NAN;
+        }
         if i == j {
             return 0.0;
         }
-        let l = graph.laplacian();
-        let n = graph.n;
-
-        // Compute pseudoinverse of L using eigendecomposition
-        let (eigenvalues, eigenvectors) = l.eigendecomposition();
-
-        // Build e_i - e_j
-        let mut diff = vec![0.0; n];
-        diff[i] = 1.0;
-        diff[j] = -1.0;
-
-        // L^+ = Σ_{k: λ_k > 0} (1/λ_k) v_k v_k^T
-        // R_ij = diff^T L^+ diff = Σ_{k: λ_k > 0} (1/λ_k) (v_k^T diff)^2
-        let mut resistance = 0.0;
-        for k in 0..n {
-            if eigenvalues[k].abs() > 1e-10 {
-                let dot: f64 = eigenvectors[k].iter().zip(diff.iter()).map(|(a, b)| a * b).sum();
-                resistance += dot * dot / eigenvalues[k];
-            }
+        if !self.is_connected_in(graph, i, j) {
+            return f64::INFINITY;
         }
-        resistance
+        if graph.n > MAX_DENSE {
+            return f64::NAN;
+        }
+        series_parallel(graph, i, j)
     }
 
-    /// Spanner: subgraph with bounded stretch
-    pub fn spanner(&self, graph: &Graph, _stretch: f64) -> Graph {
-        // Simple greedy spanner construction
-        let n = graph.n;
-        let mut result = Graph::new(n);
-
-        // Collect all edges
+    /// Greedy spanner (Althöfer et al.) with the weights read as lengths: the
+    /// result keeps every distance within `stretch` times the original.
+    /// `None` if `stretch` is below 1 or not finite, or the graph is invalid.
+    pub fn spanner(&self, graph: &Graph, stretch: f64) -> Option<Graph> {
+        if !(stretch.is_finite() && stretch >= 1.0 && graph.is_valid()) || graph.n > MAX_DENSE {
+            return None;
+        }
         let mut all_edges: Vec<(usize, usize, f64)> = Vec::new();
-        for i in 0..n {
+        for i in 0..graph.n {
             for &(j, w) in &graph.edges[i] {
                 if j > i {
                     all_edges.push((i, j, w));
                 }
             }
         }
-        all_edges.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
-
-        // Greedily add edges
-        for (i, j, w) in &all_edges {
-            // Check if i and j are already connected in the spanner
-            if !self.is_connected_in(&result, *i, *j) {
-                result.add_edge(*i, *j, *w);
+        all_edges.sort_by(|a, b| a.2.total_cmp(&b.2));
+        let mut result = Graph::new(graph.n);
+        for (i, j, w) in all_edges {
+            if !within(&result, i, j, stretch * w * (1.0 + 1e-12)) {
+                result.add_edge(i, j, w);
             }
         }
-
-        result
+        Some(result)
     }
 
-    /// Spectral sparsification (Spielman-Srivastava style)
-    pub fn spectral_sparsify(&self, graph: &Graph, epsilon: f64) -> Graph {
+    /// Spielman-Srivastava sampling: draw `q ≈ 4 n ln n / ε²` edges with
+    /// replacement, with probability proportional to weight times effective
+    /// resistance, so that each edge keeps its weight in expectation. The
+    /// approximation holds with high probability, not always: a sample can
+    /// even disconnect the graph. A graph with fewer edges than vertices is
+    /// returned as it is. `None` for an invalid graph or `epsilon <= 0`.
+    pub fn spectral_sparsify(&self, graph: &Graph, epsilon: f64) -> Option<Graph> {
         let n = graph.n;
-        let m = graph.num_edges();
-
-        if m < n {
-            return graph.clone();
+        if !(epsilon.is_finite() && epsilon > 0.0 && graph.is_valid()) || n > MAX_DENSE {
+            return None;
         }
-
-        // Simplified spectral sparsification: sample edges with probability
-        // proportional to effective resistance * weight
-        let q = ((n as f64) * (1.0 + epsilon).ln() / (epsilon * epsilon)).ceil() as usize;
-        let q = q.max(n - 1).min(m);
-
-        // Compute approximate edge sampling probabilities
-        let mut edge_probs: Vec<(usize, usize, f64, f64)> = Vec::new(); // (i, j, weight, prob)
+        if graph.num_edges() < n {
+            return Some(graph.clone());
+        }
+        let decomposition = graph.laplacian().eigendecomposition();
+        // one zero eigenvalue per component
+        let zeros = components(graph);
+        let mut edges = Vec::new(); // (i, j, weight, weight * resistance)
+        let mut total = 0.0;
         for i in 0..n {
             for &(j, w) in &graph.edges[i] {
                 if j > i {
-                    let r_eff = self.effective_resistance(graph, i, j);
-                    let prob = (w * r_eff).min(1.0);
-                    edge_probs.push((i, j, w, prob));
+                    let score = (w * resistance(&decomposition, zeros, i, j)).max(0.0);
+                    total += score;
+                    edges.push((i, j, w, total));
                 }
             }
         }
-
-        let total_prob: f64 = edge_probs.iter().map(|(_, _, _, p)| p).sum();
-        if total_prob < 1e-15 {
-            return graph.clone();
+        if !(total.is_finite() && total > 0.0) {
+            return None;
         }
-
-        // Normalize and sample
-        let mut result = Graph::new(n);
+        let wanted = 4.0 * n as f64 * (n as f64).ln() / (epsilon * epsilon);
+        if wanted.is_nan() || wanted > 1_000_000.0 {
+            return Some(graph.clone());
+        }
+        let q = (wanted.ceil() as usize).max(n);
+        let mut counts = vec![0usize; edges.len()];
         let mut rng = rand::rng();
-
         for _ in 0..q {
-            let r: f64 = rng.random_range(0.0..total_prob);
-            let mut cumsum = 0.0;
-            for &(i, j, w, p) in &edge_probs {
-                cumsum += p;
-                if cumsum >= r {
-                    // Rescale weight
-                    let new_weight = w * total_prob / (q as f64 * p.max(1e-15));
-                    if !result.has_edge(i, j) {
-                        result.add_edge(i, j, new_weight.max(w * 0.1)); // keep some minimum weight
-                    }
-                    break;
-                }
+            let r: f64 = rng.random_range(0.0..total);
+            let k = edges.partition_point(|e| e.3 <= r).min(edges.len() - 1);
+            counts[k] += 1;
+        }
+        let mut result = Graph::new(n);
+        let mut before = 0.0;
+        for (&(i, j, w, upto), &count) in edges.iter().zip(&counts) {
+            let probability = (upto - before) / total;
+            before = upto;
+            if count > 0 {
+                result.add_edge(i, j, w * count as f64 / (q as f64 * probability));
             }
         }
-
-        // Ensure connectivity — add back edges if needed
-        for i in 0..n {
-            for &(j, w) in &graph.edges[i] {
-                if j > i && !result.has_edge(i, j)
-                    && !self.is_connected_in(&result, i, j)
-                {
-                    result.add_edge(i, j, w);
-                }
-            }
-        }
-
-        result
+        Some(result)
     }
 
     fn is_connected_in(&self, graph: &Graph, start: usize, target: usize) -> bool {
@@ -151,6 +129,87 @@ impl GraphSparsifier {
             }
         }
         false
+    }
+}
+
+/// Removes every other vertex by the star-mesh rule, which only adds positive
+/// numbers, so weights of very different sizes lose no accuracy.
+fn series_parallel(graph: &Graph, i: usize, j: usize) -> f64 {
+    let n = graph.n;
+    let mut w = vec![vec![0.0; n]; n];
+    for (a, list) in graph.edges.iter().enumerate() {
+        for &(b, weight) in list {
+            w[a][b] = weight;
+        }
+    }
+    for k in (0..n).filter(|&k| k != i && k != j) {
+        let star: Vec<(usize, f64)> = (0..n)
+            .filter(|&a| w[k][a] > 0.0)
+            .map(|a| (a, w[k][a]))
+            .collect();
+        let total: f64 = star.iter().map(|e| e.1).sum();
+        for &(a, x) in &star {
+            for &(b, y) in &star {
+                if a != b {
+                    w[a][b] += x * (y / total);
+                }
+            }
+            w[a][k] = 0.0;
+        }
+    }
+    1.0 / w[i][j]
+}
+
+fn components(graph: &Graph) -> usize {
+    let mut seen = vec![false; graph.n];
+    let mut found = 0;
+    for start in 0..graph.n {
+        if std::mem::replace(&mut seen[start], true) {
+            continue;
+        }
+        found += 1;
+        let mut stack = vec![start];
+        while let Some(v) = stack.pop() {
+            for &(u, _) in &graph.edges[v] {
+                if !std::mem::replace(&mut seen[u], true) {
+                    stack.push(u);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// `zeros` eigenvalues, the smallest, belong to the null space.
+fn resistance(decomposition: &(Vec<f64>, Vec<Vec<f64>>), zeros: usize, i: usize, j: usize) -> f64 {
+    let (values, vectors) = decomposition;
+    values
+        .iter()
+        .zip(vectors)
+        .skip(zeros)
+        .map(|(value, v)| (v[i] - v[j]).powi(2) / value)
+        .sum()
+}
+
+/// Whether `to` is at most `limit` away from `from`.
+fn within(graph: &Graph, from: usize, to: usize, limit: f64) -> bool {
+    let mut distance = vec![f64::INFINITY; graph.n];
+    distance[from] = 0.0;
+    let mut done = vec![false; graph.n];
+    loop {
+        let nearest = (0..graph.n)
+            .filter(|&v| !done[v] && distance[v] <= limit)
+            .min_by(|&a, &b| distance[a].total_cmp(&distance[b]));
+        match nearest {
+            None => return false,
+            Some(v) if v == to => return true,
+            Some(v) => {
+                done[v] = true;
+                for &(u, w) in &graph.edges[v] {
+                    distance[u] = distance[u].min(distance[v] + w);
+                }
+            }
+        }
     }
 }
 
@@ -213,7 +272,7 @@ mod tests {
     fn test_spanner_connectivity() {
         let g = Graph::complete(5);
         let sp = GraphSparsifier::new();
-        let spanner = sp.spanner(&g, 2.0);
+        let spanner = sp.spanner(&g, 2.0).unwrap();
         // Spanner should maintain connectivity
         let spectrum = Spectrum::from_graph_laplacian(&spanner);
         assert!(spectrum.is_connected());
@@ -223,7 +282,7 @@ mod tests {
     fn test_spanner_fewer_edges() {
         let g = Graph::complete(5);
         let sp = GraphSparsifier::new();
-        let spanner = sp.spanner(&g, 2.0);
+        let spanner = sp.spanner(&g, 2.0).unwrap();
         assert!(spanner.num_edges() <= g.num_edges());
     }
 
@@ -236,7 +295,7 @@ mod tests {
             }
         }
         let sp = GraphSparsifier::new();
-        let sparse = sp.spectral_sparsify(&g, 0.5);
+        let sparse = sp.spectral_sparsify(&g, 0.5).unwrap();
         let spectrum = Spectrum::from_graph_laplacian(&sparse);
         assert!(spectrum.is_connected());
     }

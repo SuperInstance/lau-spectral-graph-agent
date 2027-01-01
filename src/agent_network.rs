@@ -1,6 +1,6 @@
-use serde::{Deserialize, Serialize};
 use crate::graph::Graph;
 use crate::spectrum::Spectrum;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentNetwork {
@@ -9,9 +9,16 @@ pub struct AgentNetwork {
 }
 
 impl AgentNetwork {
-    pub fn new(agents: Vec<String>, graph: Graph) -> Self {
-        assert_eq!(agents.len(), graph.n);
-        Self { agents, graph }
+    /// One name per vertex, else an error.
+    pub fn new(agents: Vec<String>, graph: Graph) -> Result<Self, String> {
+        if agents.len() != graph.n || !graph.is_valid() {
+            return Err(format!(
+                "{} names for a graph of {} vertices, or an invalid graph",
+                agents.len(),
+                graph.n
+            ));
+        }
+        Ok(Self { agents, graph })
     }
 
     /// Algebraic connectivity: how well-connected is the network
@@ -21,27 +28,28 @@ impl AgentNetwork {
     }
 
     /// The weakest link (by Fiedler vector — the edge crossing the spectral cut)
-    pub fn bottleneck(&self) -> (usize, usize, f64) {
+    pub fn bottleneck(&self) -> Option<(usize, usize, f64)> {
         let spectrum = Spectrum::from_graph_laplacian(&self.graph);
         let fv = spectrum.fiedler_vector();
 
-        let mut best_edge = (0, 1);
-        let mut best_score = 0.0_f64;
+        if fv.is_empty() {
+            return None;
+        }
+        let mut best: Option<(usize, usize, f64)> = None;
 
-        for i in 0..self.graph.n {
+        for i in 0..fv.len() {
             for &(j, _w) in &self.graph.edges[i] {
                 if j > i {
                     // Edges crossing the Fiedler cut have different signs
                     let score = (fv[i] - fv[j]).abs() / (fv[i].abs() + fv[j].abs() + 1e-15);
-                    if score > best_score {
-                        best_score = score;
-                        best_edge = (i, j);
+                    if best.is_none_or(|b| score > b.2) {
+                        best = Some((i, j, score));
                     }
                 }
             }
         }
 
-        (best_edge.0, best_edge.1, best_score)
+        best
     }
 
     /// Robustness: algebraic connectivity after removing the best-connected node
@@ -50,7 +58,7 @@ impl AgentNetwork {
         let best_node = centrality
             .iter()
             .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .max_by(|a, b| a.1.total_cmp(b.1))
             .map(|(i, _)| i)
             .unwrap_or(0);
 
@@ -65,11 +73,14 @@ impl AgentNetwork {
 
     /// Agents on the spectral cut boundary
     pub fn bottleneck_agents(&self) -> Vec<usize> {
+        if self.graph.n < 2 || self.graph.n > crate::graph::MAX_DENSE || !self.graph.is_valid() {
+            return Vec::new();
+        }
         let spectrum = Spectrum::from_graph_laplacian(&self.graph);
         let fv = spectrum.fiedler_vector();
         let median = {
             let mut sorted: Vec<f64> = fv.to_vec();
-            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            sorted.sort_by(|a, b| a.total_cmp(b));
             let mid = sorted.len() / 2;
             sorted[mid]
         };
@@ -77,8 +88,10 @@ impl AgentNetwork {
         // Nodes near the Fiedler value that changes sign
         let mut boundary = vec![];
         for i in 0..self.graph.n {
-            if (fv[i] - median).abs() < 0.3 * (fv.iter().cloned().fold(f64::MAX, f64::min).abs()
-                + fv.iter().cloned().fold(f64::MIN, f64::max).abs())
+            if (fv[i] - median).abs()
+                < 0.3
+                    * (fv.iter().cloned().fold(f64::MAX, f64::min).abs()
+                        + fv.iter().cloned().fold(f64::MIN, f64::max).abs())
             {
                 boundary.push(i);
             }
@@ -109,7 +122,7 @@ impl AgentNetwork {
     pub fn optimal_broadcast_order(&self) -> Vec<usize> {
         let centrality = self.eigenvector_centrality();
         let mut indexed: Vec<(usize, f64)> = centrality.into_iter().enumerate().collect();
-        indexed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        indexed.sort_by(|a, b| b.1.total_cmp(&a.1));
         indexed.into_iter().map(|(i, _)| i).collect()
     }
 
@@ -145,20 +158,23 @@ mod tests {
         g.add_edge(1, 2, 1.0);
         g.add_edge(2, 3, 1.0);
         g.add_edge(0, 3, 1.0);
-        AgentNetwork::new(agents, g)
+        AgentNetwork::new(agents, g).unwrap()
     }
 
     #[test]
     fn test_algebraic_connectivity() {
         let net = make_test_network();
         let ac = net.algebraic_connectivity();
-        assert!(ac > 0.0, "connected graph should have positive algebraic connectivity");
+        assert!(
+            ac > 0.0,
+            "connected graph should have positive algebraic connectivity"
+        );
     }
 
     #[test]
     fn test_bottleneck() {
         let net = make_test_network();
-        let (i, j, score) = net.bottleneck();
+        let (i, j, score) = net.bottleneck().unwrap();
         assert!(i < 4 && j < 4);
         assert!(score >= 0.0);
     }

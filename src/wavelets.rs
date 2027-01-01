@@ -19,15 +19,19 @@ impl GraphWave {
 
     /// Spectral wavelet at a specific node and scale
     pub fn wavelet(&self, graph: &Graph, node: usize, scale: f64) -> Vec<f64> {
+        if node >= graph.n {
+            return Vec::new();
+        }
         let spectrum = Spectrum::from_graph_laplacian(graph);
-        let n = graph.n;
+        let n = spectrum.eigenvalues.len();
         let mut result = vec![0.0; n];
 
         for k in 0..n {
             let lambda = spectrum.eigenvalues[k];
             let g_lambda = (-scale * lambda).exp(); // heat kernel as scaling function
             for j in 0..n {
-                result[j] += g_lambda * spectrum.eigenvectors[k][node] * spectrum.eigenvectors[k][j];
+                result[j] +=
+                    g_lambda * spectrum.eigenvectors[k][node] * spectrum.eigenvectors[k][j];
             }
         }
         result
@@ -36,7 +40,7 @@ impl GraphWave {
     /// Multi-scale embedding: per-node features at multiple scales
     pub fn multi_scale_embedding(&self, graph: &Graph, scales: &[f64]) -> Vec<Vec<f64>> {
         let spectrum = Spectrum::from_graph_laplacian(graph);
-        let n = graph.n;
+        let n = spectrum.eigenvalues.len();
 
         // Precompute scaling functions for each eigenvalue at each scale
         let scaled_eigenvecs: Vec<Vec<Vec<f64>>> = scales
@@ -68,6 +72,9 @@ impl GraphWave {
 
     /// Characteristic function from heat kernel trace
     pub fn characteristic_function(&self, graph: &Graph, t: f64) -> Vec<f64> {
+        if graph.n > crate::graph::MAX_DENSE || !graph.is_valid() {
+            return Vec::new();
+        }
         let h = self.heat_kernel(graph, t);
         // CF = tr(H_t * e^{-itA}) approximation — simplified as diagonal of heat kernel
         (0..graph.n).map(|i| h.data[i][i]).collect()
@@ -90,7 +97,10 @@ mod tests {
         let trace = h.trace();
 
         let expected: f64 = spectrum.eigenvalues.iter().map(|&l| (-t * l).exp()).sum();
-        assert!((trace - expected).abs() < 0.1, "trace = {trace}, expected = {expected}");
+        assert!(
+            (trace - expected).abs() < 0.1,
+            "trace = {trace}, expected = {expected}"
+        );
     }
 
     #[test]
@@ -107,7 +117,10 @@ mod tests {
         let wave = GraphWave::new();
         let w = wave.wavelet(&g, 2, 1.0);
         // At small scale, wavelet should be concentrated at node 2
-        assert!(w[2] > w[0] || w[2] > w[4], "wavelet should be larger near source");
+        assert!(
+            w[2] > w[0] || w[2] > w[4],
+            "wavelet should be larger near source"
+        );
     }
 
     #[test]

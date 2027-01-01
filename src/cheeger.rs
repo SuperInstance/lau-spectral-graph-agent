@@ -13,6 +13,9 @@ impl CheegerInvariant {
     /// Cheeger constant: h(G) = min_S |∂S|/min(|S|, |V\S|)
     /// where ∂S is the edge boundary of S (vertex-based, classical definition)
     pub fn cheeger_constant(&self, graph: &Graph) -> f64 {
+        if !graph.is_valid() || graph.n <= 1 || graph.n > crate::graph::MAX_DENSE {
+            return f64::NAN;
+        }
         let n = graph.n;
         if n <= 1 {
             return 0.0;
@@ -44,7 +47,7 @@ impl CheegerInvariant {
         }
 
         let mut indexed: Vec<(usize, f64)> = fv.iter().enumerate().map(|(i, &v)| (i, v)).collect();
-        indexed.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        indexed.sort_by(|a, b| a.1.total_cmp(&b.1));
 
         let mut best_h = f64::MAX;
         for k in 1..n {
@@ -62,14 +65,20 @@ impl CheegerInvariant {
         (lambda / 2.0, (2.0 * lambda).sqrt())
     }
 
-    /// Conductance of a set: |∂S|/vol(S)
+    /// Cut weight over the smaller of the two volumes. NaN if either side has no
+    /// volume or a vertex does not exist.
     pub fn conductance(&self, graph: &Graph, set: &[usize]) -> f64 {
-        let vol: f64 = set.iter().map(|&i| graph.degree(i)).sum();
-        if vol < 1e-15 {
-            return 0.0;
+        if !graph.is_valid() || set.iter().any(|&i| i >= graph.n) {
+            return f64::NAN;
         }
-        let boundary = self.edge_boundary_weight(graph, set);
-        boundary / vol
+        let members: HashSet<usize> = set.iter().copied().collect();
+        let set: Vec<usize> = members.into_iter().collect();
+        let volume: f64 = set.iter().map(|&i| graph.degree(i)).sum();
+        let smaller = volume.min(graph.total_volume() - volume);
+        if smaller.is_nan() || smaller <= 1e-12 * volume {
+            return f64::NAN;
+        }
+        self.edge_boundary_weight(graph, &set) / smaller
     }
 
     fn edge_boundary_weight(&self, graph: &Graph, set: &[usize]) -> f64 {
@@ -111,14 +120,8 @@ mod tests {
         let (lower, upper) = c.cheeger_from_eigenvalue(lambda1);
 
         // Cheeger inequality: λ₁/2 ≤ h ≤ √(2λ₁)
-        assert!(
-            h >= lower - 0.01,
-            "h ({h}) should be >= λ₁/2 ({lower})"
-        );
-        assert!(
-            h <= upper + 0.01,
-            "h ({h}) should be <= √(2λ₁) ({upper})"
-        );
+        assert!(h >= lower - 0.01, "h ({h}) should be >= λ₁/2 ({lower})");
+        assert!(h <= upper + 0.01, "h ({h}) should be <= √(2λ₁) ({upper})");
     }
 
     #[test]
